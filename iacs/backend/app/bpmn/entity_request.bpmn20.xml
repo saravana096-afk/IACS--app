@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="http://www.omg.org/spec/BPMN/20100524/MODEL"
+             xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+             xmlns:flowable="http://flowable.org/bpmn"
+             targetNamespace="http://iacs/bpmn">
+
+  <process id="entity-request" name="Entity Request" isExecutable="true">
+
+    <!-- ── Start ─────────────────────────────────────── -->
+    <startEvent id="start" name="Start"/>
+
+    <sequenceFlow id="flow_start_gw_skip_first" sourceRef="start" targetRef="gw_skip_first_approval"/>
+
+    <!-- ── Gateway: skip First Approval if creator is first_approver ── -->
+    <exclusiveGateway id="gw_skip_first_approval" name="Skip first approval?"/>
+
+    <sequenceFlow id="flow_skip_first_yes" sourceRef="gw_skip_first_approval" targetRef="gw_skip_intermediate">
+      <conditionExpression xsi:type="tFormalExpression">${created_by_role == 'first_approver'}</conditionExpression>
+    </sequenceFlow>
+
+    <sequenceFlow id="flow_skip_first_no" sourceRef="gw_skip_first_approval" targetRef="task_first_approval">
+      <conditionExpression xsi:type="tFormalExpression">${created_by_role != 'first_approver'}</conditionExpression>
+    </sequenceFlow>
+
+    <!-- ── First Approval ────────────────────────────── -->
+    <userTask id="task_first_approval" name="First Approval" flowable:candidateGroupsExpression="${'first_approver:entity:' + entity_id}"/>
+
+    <sequenceFlow id="flow_first_to_gw_intermediate" sourceRef="task_first_approval" targetRef="gw_skip_intermediate"/>
+
+    <!-- ── Gateway: skip Intermediate Approval ───────── -->
+    <exclusiveGateway id="gw_skip_intermediate" name="Skip intermediate approval?"/>
+
+    <sequenceFlow id="flow_skip_int_yes" sourceRef="gw_skip_intermediate" targetRef="task_entity_head_approval">
+      <conditionExpression xsi:type="tFormalExpression">${intermediate_approver_enabled == false}</conditionExpression>
+    </sequenceFlow>
+
+    <sequenceFlow id="flow_skip_int_no" sourceRef="gw_skip_intermediate" targetRef="task_intermediate_approval">
+      <conditionExpression xsi:type="tFormalExpression">${intermediate_approver_enabled == true}</conditionExpression>
+    </sequenceFlow>
+
+    <!-- ── Intermediate Approval ─────────────────────── -->
+    <userTask id="task_intermediate_approval" name="Intermediate Approval" flowable:candidateGroupsExpression="${'intermediate_approver:entity:' + entity_id}"/>
+
+    <sequenceFlow id="flow_intermediate_to_entity_head" sourceRef="task_intermediate_approval" targetRef="task_entity_head_approval"/>
+
+    <!-- ── Entity Head Approval ──────────────────────── -->
+    <userTask id="task_entity_head_approval" name="Entity Head Approval" flowable:candidateGroupsExpression="${'entity_head:entity:' + entity_id}"/>
+
+    <sequenceFlow id="flow_entity_head_to_gw_reject" sourceRef="task_entity_head_approval" targetRef="gw_entity_head_decision"/>
+
+    <!-- ── Gateway: approve or reject ───────────────── -->
+    <exclusiveGateway id="gw_entity_head_decision" name="Reject?"/>
+
+    <sequenceFlow id="flow_reject" sourceRef="gw_entity_head_decision" targetRef="end_rejected">
+      <conditionExpression xsi:type="tFormalExpression">${entity_head_action == 'reject'}</conditionExpression>
+    </sequenceFlow>
+
+    <sequenceFlow id="flow_approve_to_triage" sourceRef="gw_entity_head_decision" targetRef="task_adeo_triage">
+      <conditionExpression xsi:type="tFormalExpression">${entity_head_action != 'reject'}</conditionExpression>
+    </sequenceFlow>
+
+    <!-- ── ADEO Triage ────────────────────────────────── -->
+    <userTask id="task_adeo_triage" name="ADEO Triage" flowable:candidateGroupsExpression="${'department_head:dept:' + target_dept_id}"/>
+
+    <sequenceFlow id="flow_triage_to_gw_path" sourceRef="task_adeo_triage" targetRef="gw_triage_path"/>
+
+    <exclusiveGateway id="gw_triage_path" name="Triage path?"/>
+
+    <sequenceFlow id="flow_triage_section" sourceRef="gw_triage_path" targetRef="task_section_head_review">
+      <conditionExpression xsi:type="tFormalExpression">${triage_path == 'section'}</conditionExpression>
+    </sequenceFlow>
+
+    <sequenceFlow id="flow_triage_analyst" sourceRef="gw_triage_path" targetRef="task_dept_analyst_review">
+      <conditionExpression xsi:type="tFormalExpression">${triage_path == 'analyst'}</conditionExpression>
+    </sequenceFlow>
+
+    <!-- ── Section Head Review ───────────────────────── -->
+    <userTask id="task_section_head_review" name="Section Head Review" flowable:candidateGroupsExpression="${'section_head:section:' + target_section_id}"/>
+
+    <sequenceFlow id="flow_section_head_to_gw" sourceRef="task_section_head_review" targetRef="gw_section_action"/>
+
+    <exclusiveGateway id="gw_section_action" name="Section action?"/>
+
+    <sequenceFlow id="flow_section_to_analyst" sourceRef="gw_section_action" targetRef="task_section_analyst_analysis">
+      <conditionExpression xsi:type="tFormalExpression">${section_action == 'send_to_analyst'}</conditionExpression>
+    </sequenceFlow>
+
+    <sequenceFlow id="flow_section_approve" sourceRef="gw_section_action" targetRef="task_dept_analyst_review">
+      <conditionExpression xsi:type="tFormalExpression">${section_action == 'approve'}</conditionExpression>
+    </sequenceFlow>
+
+    <!-- ── Section Analyst Analysis ──────────────────── -->
+    <userTask id="task_section_analyst_analysis" name="Section Analyst Analysis" flowable:candidateGroupsExpression="${'section_analyst:section:' + target_section_id}"/>
+
+    <!-- Loop back to section head after analyst completes -->
+    <sequenceFlow id="flow_analyst_to_section_head" sourceRef="task_section_analyst_analysis" targetRef="task_section_head_review"/>
+
+    <!-- ── Dept Analyst Review ────────────────────────── -->
+    <userTask id="task_dept_analyst_review" name="Dept Analyst Review" flowable:candidateGroupsExpression="${'department_analyst:dept:' + target_dept_id}"/>
+
+    <sequenceFlow id="flow_dept_analyst_to_dept_head" sourceRef="task_dept_analyst_review" targetRef="task_dept_head_approval"/>
+
+    <!-- ── Dept Head Approval ─────────────────────────── -->
+    <userTask id="task_dept_head_approval" name="Dept Head Approval" flowable:candidateGroupsExpression="${'department_head:dept:' + target_dept_id}"/>
+
+    <sequenceFlow id="flow_dept_head_to_sector" sourceRef="task_dept_head_approval" targetRef="task_sector_head_final"/>
+
+    <!-- ── Sector Head Final ──────────────────────────── -->
+    <userTask id="task_sector_head_final" name="Sector Head Final" flowable:candidateGroupsExpression="${'sector_head:sector:' + sector_id}"/>
+
+    <sequenceFlow id="flow_sector_to_end" sourceRef="task_sector_head_final" targetRef="end_resolved"/>
+
+    <!-- ── End Events ─────────────────────────────────── -->
+    <endEvent id="end_resolved" name="Resolved"/>
+
+    <endEvent id="end_rejected" name="Rejected">
+      <terminateEventDefinition/>
+    </endEvent>
+
+  </process>
+</definitions>
